@@ -181,8 +181,8 @@ public class SuggestRequestParameter extends SearchRequestParams {
     }
 
     @Override
-    public String getSimilarDocHash() {
-        throw new UnsupportedOperationException("getSimilarDocHash() is not supported in this implementation");
+    public String getCollapseGroup() {
+        throw new UnsupportedOperationException("getCollapseGroup() is not supported in this implementation");
     }
 
     @Override

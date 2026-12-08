@@ -278,11 +278,11 @@ public class SuggestRequestParameterTest extends UnitWebappTestCase {
     }
 
     @Test
-    public void test_getSimilarDocHash_throwsUnsupported() {
+    public void test_getCollapseGroup_throwsUnsupported() {
         final MockReq req = new MockReq();
         final SuggestRequestParameter params = SuggestRequestParameter.parse(req);
         try {
-            params.getSimilarDocHash();
+            params.getCollapseGroup();
             fail("Expected UnsupportedOperationException");
         } catch (final UnsupportedOperationException e) {
             // expected
