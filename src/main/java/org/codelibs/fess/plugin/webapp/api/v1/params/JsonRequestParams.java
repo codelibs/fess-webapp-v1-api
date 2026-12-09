@@ -193,8 +193,8 @@ public class JsonRequestParams extends SearchRequestParams {
     }
 
     @Override
-    public String getSimilarDocHash() {
-        return request.getParameter("sdh");
+    public String getCollapseGroup() {
+        return request.getParameter("collapse_group");
     }
 
     @Override

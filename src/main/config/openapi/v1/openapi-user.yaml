@@ -202,9 +202,9 @@ paths:
             type: array
             items:
               type: string
-        - name: sdh
+        - name: collapse_group
           in: query
-          description: Similar-document hash.
+          description: Lists the documents of one collapse group (the collapsed_docs_group of a hit).
           required: false
           schema:
             type: string
@@ -586,9 +586,9 @@ paths:
             type: array
             items:
               type: string
-        - name: sdh
+        - name: collapse_group
           in: query
-          description: Similar-document hash.
+          description: Lists the documents of one collapse group (the collapsed_docs_group of a hit).
           required: false
           schema:
             type: string
