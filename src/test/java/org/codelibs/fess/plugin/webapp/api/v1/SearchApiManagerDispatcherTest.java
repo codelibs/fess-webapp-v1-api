@@ -128,6 +128,21 @@ public class SearchApiManagerDispatcherTest extends UnitWebappTestCase {
     }
 
     @Test
+    public void test_matches_apiV1_exactPathAndBelow() {
+        setWebApiJsonEnabled(true);
+        assertTrue(manager.matches(req("/api/v1")));
+        assertTrue(manager.matches(req("/api/v1/")));
+    }
+
+    @Test
+    public void test_matches_returnsFalse_whenTheSegmentOnlyStartsWithThePrefix() {
+        setWebApiJsonEnabled(true);
+        assertFalse(manager.matches(req("/api/v1x")));
+        assertFalse(manager.matches(req("/api/v1x/documents")));
+        assertFalse(manager.matches(req("/api/v10/documents")));
+    }
+
+    @Test
     public void test_matches_returnsFalse_wrongPrefix() {
         setWebApiJsonEnabled(true);
         assertFalse(manager.matches(req("/api/v2/documents")));

@@ -93,7 +93,9 @@ public class SearchApiManager extends BaseApiManager {
     @Override
     public boolean matches(final HttpServletRequest request) {
         final String servletPath = request.getServletPath();
-        if (!servletPath.startsWith(pathPrefix)) {
+        // Exact or sub-path only: startsWith would also match "/api/v1x", which the path-based filters of Fess, such as the
+        // bot challenge, do not treat as this API.
+        if (!servletPath.equals(pathPrefix) && !servletPath.startsWith(pathPrefix + "/")) {
             return false;
         }
         final FessConfig fessConfig = ComponentUtil.getFessConfig();
