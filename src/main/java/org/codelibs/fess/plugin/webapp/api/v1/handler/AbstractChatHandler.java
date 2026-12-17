@@ -25,11 +25,9 @@ import java.util.Set;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.codelibs.fess.Constants;
 import org.codelibs.fess.entity.ChatMessage.ChatSource;
 import org.codelibs.fess.entity.FacetQueryView;
 import org.codelibs.fess.entity.SearchRequestParams;
-import org.codelibs.fess.helper.SystemHelper;
 import org.codelibs.fess.mylasta.direction.FessConfig;
 import org.codelibs.fess.util.ComponentUtil;
 
@@ -108,19 +106,15 @@ public abstract class AbstractChatHandler extends AbstractApiHandler {
     }
 
     /**
-     * Gets the user ID from the request.
-     * Returns a username for authenticated users or a cookie-based code for guests.
+     * Gets the owner of the chat session for the request.
+     * Uses the core identifier, which keeps the user names of authenticated callers apart from the
+     * user codes that guests send.
      *
      * @param request the HTTP request
-     * @return the user ID, or null if the user is a guest with no session
+     * @return the user ID, or null if the user is a guest with no user code
      */
     protected String getUserId(final HttpServletRequest request) {
-        final SystemHelper systemHelper = ComponentUtil.getSystemHelper();
-        final String username = systemHelper.getUsername();
-        if (!Constants.GUEST_USER.equals(username)) {
-            return username;
-        }
-        return ComponentUtil.getUserInfoHelper().getUserCode();
+        return ComponentUtil.getChatApiHelper().getUserId();
     }
 
     /**
