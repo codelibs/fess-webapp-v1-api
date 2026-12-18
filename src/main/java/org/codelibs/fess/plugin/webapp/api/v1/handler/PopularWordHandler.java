@@ -18,7 +18,6 @@ package org.codelibs.fess.plugin.webapp.api.v1.handler;
 import java.io.IOException;
 import java.util.List;
 
-import org.apache.commons.lang3.ArrayUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.codelibs.core.lang.StringUtil;
@@ -67,11 +66,9 @@ public class PopularWordHandler extends AbstractApiHandler {
         }
 
         final String seed = request.getParameter("seed");
-        String[] tags = SearchRequestParams.getParamValueArray(request, "label");
-        final String key = ComponentUtil.getVirtualHostHelper().getVirtualHostKey();
-        if (StringUtil.isNotBlank(key)) {
-            tags = ArrayUtils.addAll(tags, key);
-        }
+        final String[] tags = SearchRequestParams.getParamValueArray(request, "label");
+        // the virtual host narrows the result further; it is not one more label to choose from
+        final String virtualHostKey = ComponentUtil.getVirtualHostHelper().getVirtualHostKey();
         final String[] fields = request.getParameterValues("field");
 
         final PopularWordHelper popularWordHelper = ComponentUtil.getPopularWordHelper();
@@ -79,7 +76,7 @@ public class PopularWordHandler extends AbstractApiHandler {
         final StringBuilder buf = new StringBuilder(255);
         try {
             final List<String> popularWordList = popularWordHelper.getWordList(SearchRequestParams.SearchRequestType.JSON, seed, tags, null,
-                    fields, StringUtil.EMPTY_STRINGS);
+                    fields, StringUtil.EMPTY_STRINGS, virtualHostKey);
             buf.append("\"record_count\":").append(popularWordList.size()).append(',');
             buf.append("\"data\":[");
             boolean first1 = true;
