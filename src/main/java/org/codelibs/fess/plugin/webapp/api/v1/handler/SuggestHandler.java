@@ -20,7 +20,6 @@ import java.io.IOException;
 import org.apache.commons.text.StringEscapeUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.codelibs.core.lang.StringUtil;
 import org.codelibs.fess.entity.SearchRequestParams.SearchRequestType;
 import org.codelibs.fess.helper.RoleQueryHelper;
 import org.codelibs.fess.helper.SearchHelper;
@@ -88,11 +87,7 @@ public class SuggestHandler extends AbstractApiHandler {
             builder.setSize(parameter.getNum());
             stream(langs).of(stream -> stream.forEach(builder::addLang));
 
-            stream(parameter.getTags()).of(stream -> stream.forEach(builder::addTag));
-            final String key = ComponentUtil.getVirtualHostHelper().getVirtualHostKey();
-            if (StringUtil.isNotBlank(key)) {
-                builder.addTag(key);
-            }
+            addTagFilters(builder, parameter.getTags(), ComponentUtil.getVirtualHostHelper().getVirtualHostKey());
 
             builder.addKind(SuggestItem.Kind.USER.toString());
             if (ComponentUtil.getFessConfig().isSuggestSearchLog()) {
@@ -139,5 +134,20 @@ public class SuggestHandler extends AbstractApiHandler {
             }
             writeJsonResponse(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, e);
         }
+    }
+
+    /**
+     * Restricts the suggest words to the requested labels and to the virtual host of the request.
+     * A word needs any one of the labels. The virtual host narrows that further: given as one more label, a request
+     * for a label would be offered the words of every host that has it.
+     *
+     * @param builder the request being built
+     * @param labels the requested labels
+     * @param virtualHostKey the key of the virtual host, or blank for none
+     */
+    protected void addTagFilters(final SuggestRequestBuilder builder, final String[] labels, final String virtualHostKey) {
+        stream(labels).of(stream -> stream.forEach(builder::addTag));
+        // a blank value is ignored
+        builder.addRequiredTag(virtualHostKey);
     }
 }
