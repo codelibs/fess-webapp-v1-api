@@ -19,6 +19,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.codelibs.fess.api.v2.handlers.LoginRateLimiter;
 import org.codelibs.fess.helper.AccessTokenHelper;
 import org.codelibs.fess.plugin.webapp.api.v1.handler.ChatHandler;
 import org.codelibs.fess.plugin.webapp.v1_api.UnitWebappTestCase;
@@ -39,7 +40,12 @@ public class SearchApiManagerChatTest extends UnitWebappTestCase {
         String tokenError;
         int max = 3;
         int running;
+        int perMinute;
+        String key = "client";
+        int used;
+        boolean fail;
         final List<String> events = new ArrayList<>();
+        final List<String> headers = new ArrayList<>();
 
         @Override
         protected String getAccessTokenError(final HttpServletRequest request) {
@@ -52,12 +58,29 @@ public class SearchApiManagerChatTest extends UnitWebappTestCase {
         }
 
         @Override
+        protected int getChatRateLimitPerMinute() {
+            return perMinute;
+        }
+
+        @Override
         protected String getChatRateLimitKey(final HttpServletRequest request) {
-            return "client";
+            events.add("key");
+            return key;
+        }
+
+        @Override
+        protected boolean allowChat(final String key, final int limit) {
+            events.add("allow " + key + " " + limit);
+            if (used >= limit) {
+                return false;
+            }
+            used++;
+            return true;
         }
 
         @Override
         protected boolean enterChat(final String key, final int limit) {
+            events.add("enter");
             if (running >= limit) {
                 return false;
             }
@@ -76,13 +99,13 @@ public class SearchApiManagerChatTest extends UnitWebappTestCase {
         }
 
         void serve() throws IOException, ServletException {
-            final HttpServletResponse response = getMockResponse();
+            final HttpServletResponse response = getMockResponse(headers);
             serveChat(new ChatHandler() {
                 @Override
                 public void handle(final HttpServletRequest req, final HttpServletResponse res, final FilterChain chain)
                         throws IOException {
                     events.add("handled " + running);
-                    if (running == 1 && events.size() == 1 && max == 1) {
+                    if (fail) {
                         throw new IOException("boom");
                     }
                 }
@@ -90,9 +113,14 @@ public class SearchApiManagerChatTest extends UnitWebappTestCase {
         }
     }
 
-    private static HttpServletResponse getMockResponse() {
+    private static HttpServletResponse getMockResponse(final List<String> headers) {
         return (HttpServletResponse) java.lang.reflect.Proxy.newProxyInstance(SearchApiManagerChatTest.class.getClassLoader(),
-                new Class<?>[] { HttpServletResponse.class }, (proxy, method, args) -> null);
+                new Class<?>[] { HttpServletResponse.class }, (proxy, method, args) -> {
+                    if ("setHeader".equals(method.getName())) {
+                        headers.add(args[0] + ": " + args[1]);
+                    }
+                    return null;
+                });
     }
 
     @Test
@@ -108,7 +136,8 @@ public class SearchApiManagerChatTest extends UnitWebappTestCase {
         final Chat chat = new Chat();
         chat.running = 3;
         chat.serve();
-        assertEquals("[refused 429]", chat.events.toString());
+        assertEquals("[key, enter, refused 429]", chat.events.toString());
+        assertEquals("[Retry-After: 5]", chat.headers.toString());
         assertEquals(3, chat.running);
     }
 
@@ -116,6 +145,7 @@ public class SearchApiManagerChatTest extends UnitWebappTestCase {
     public void test_slotIsGivenBack_evenWhenTheHandlerFails() throws Exception {
         final Chat chat = new Chat();
         chat.max = 1;
+        chat.fail = true;
         org.junit.jupiter.api.Assertions.assertThrows(IOException.class, chat::serve);
         assertEquals(0, chat.running);
     }
@@ -127,6 +157,89 @@ public class SearchApiManagerChatTest extends UnitWebappTestCase {
         chat.serve();
         assertEquals("[handled 0]", chat.events.toString());
         assertEquals(0, chat.running);
+    }
+
+    @Test
+    public void test_chatOverThePerMinuteLimitIsRefused_beforeASlotIsTaken() throws Exception {
+        final Chat chat = new Chat();
+        chat.perMinute = 2;
+        chat.used = 2;
+        chat.serve();
+        assertEquals("[key, allow client 2, refused 429]", chat.events.toString());
+        assertEquals("[Retry-After: 60]", chat.headers.toString());
+        assertEquals(0, chat.running);
+    }
+
+    @Test
+    public void test_chatWithinThePerMinuteLimitIsServed() throws Exception {
+        final Chat chat = new Chat();
+        chat.perMinute = 2;
+        chat.used = 1;
+        chat.serve();
+        assertEquals("[key, allow client 2, enter, handled 1]", chat.events.toString());
+        assertEquals(2, chat.used);
+        assertEquals(0, chat.running);
+        assertEquals("[]", chat.headers.toString());
+    }
+
+    @Test
+    public void test_perMinuteLimitAloneNeedsNoSlot() throws Exception {
+        final Chat chat = new Chat();
+        chat.perMinute = 1;
+        chat.max = 0;
+        chat.serve();
+        assertEquals("[key, allow client 1, handled 0]", chat.events.toString());
+        chat.events.clear();
+        chat.serve();
+        assertEquals("[key, allow client 1, refused 429]", chat.events.toString());
+    }
+
+    @Test
+    public void test_noPerMinuteCheck_whenTheLimitIsOff() throws Exception {
+        final Chat chat = new Chat();
+        chat.perMinute = 0;
+        chat.used = 1000;
+        chat.serve();
+        assertEquals("[key, enter, handled 1]", chat.events.toString());
+        chat.events.clear();
+        chat.perMinute = -1;
+        chat.serve();
+        assertEquals("[key, enter, handled 1]", chat.events.toString());
+    }
+
+    @Test
+    public void test_blankKeyIsNotThrottled_asInV2() throws Exception {
+        final Chat chat = new Chat();
+        chat.perMinute = 1;
+        chat.used = 1;
+        chat.key = "";
+        chat.serve();
+        assertEquals("[key, handled 0]", chat.events.toString());
+        assertEquals(0, chat.running);
+    }
+
+    @Test
+    public void test_noKeyIsResolved_whenBothLimitsAreOff() throws Exception {
+        final Chat chat = new Chat();
+        chat.perMinute = 0;
+        chat.max = 0;
+        chat.serve();
+        assertEquals("[handled 0]", chat.events.toString());
+    }
+
+    @Test
+    public void test_perMinuteBucketIsSharedWithV2() throws Exception {
+        final LoginRateLimiter limiter = new LoginRateLimiter();
+        ComponentUtil.register(limiter, "loginRateLimiter");
+        // two requests that /api/v2/chat has counted for the same key
+        assertTrue(limiter.allow(LoginRateLimiter.Scope.CHAT, "u:alice", 2, 60));
+        assertTrue(limiter.allow(LoginRateLimiter.Scope.CHAT, "u:alice", 2, 60));
+        final SearchApiManager manager = new SearchApiManager();
+        assertFalse(manager.allowChat("u:alice", 2));
+        // another caller has a bucket of its own
+        assertTrue(manager.allowChat("u:bob", 2));
+        assertTrue(manager.allowChat("u:bob", 2));
+        assertFalse(limiter.allow(LoginRateLimiter.Scope.CHAT, "u:bob", 2, 60));
     }
 
     @Test

@@ -164,8 +164,9 @@ public class SearchApiManager extends BaseApiManager {
 
     /**
      * Serves a chat request. As in the v2 API, an access token that is not registered or has expired is refused
-     * before the model is called, and one caller has only {@code api.chat.max.concurrent.requests.per.user}
-     * requests running at the same time, counted together with those of {@code /api/v2/chat}.
+     * before the model is called, one caller may send only {@code api.chat.rate.limit.per.user.per.minute}
+     * requests in a minute, and has only {@code api.chat.max.concurrent.requests.per.user} requests running at
+     * the same time. Both are counted together with those of {@code /api/v2/chat}.
      *
      * @param handler the chat handler the request matched
      * @param request the incoming request
@@ -182,9 +183,16 @@ public class SearchApiManager extends BaseApiManager {
             writeRefusal(HttpServletResponse.SC_UNAUTHORIZED, "The access token is not available.");
             return;
         }
+        final int perMinute = getChatRateLimitPerMinute();
         final int max = getMaxConcurrentChats();
-        final String key = max > 0 ? getChatRateLimitKey(request) : null;
-        final boolean counted = StringUtil.isNotBlank(key);
+        final String key = perMinute > 0 || max > 0 ? getChatRateLimitKey(request) : null;
+        final boolean keyed = StringUtil.isNotBlank(key);
+        if (keyed && perMinute > 0 && !allowChat(key, perMinute)) {
+            response.setHeader("Retry-After", "60");
+            writeRefusal(SC_TOO_MANY_REQUESTS, "Too many chat requests.");
+            return;
+        }
+        final boolean counted = keyed && max > 0;
         if (counted && !enterChat(key, max)) {
             response.setHeader("Retry-After", "5");
             writeRefusal(SC_TOO_MANY_REQUESTS, "Too many concurrent chat requests.");
@@ -221,6 +229,15 @@ public class SearchApiManager extends BaseApiManager {
     }
 
     /**
+     * Returns the number of chat requests one caller may send in a minute.
+     *
+     * @return the limit, or 0 or less for none
+     */
+    protected int getChatRateLimitPerMinute() {
+        return ComponentUtil.getFessConfig().getChatRateLimitPerMinute();
+    }
+
+    /**
      * Returns the number of chat requests one caller may have running.
      *
      * @return the limit, or 0 or less for none
@@ -239,6 +256,17 @@ public class SearchApiManager extends BaseApiManager {
         return ComponentUtil.getChatApiHelper()
                 .resolveChatRateLimitKey(ComponentUtil.getSystemHelper().getUsername(),
                         () -> ComponentUtil.getRateLimitHelper().getClientIp(request));
+    }
+
+    /**
+     * Counts a chat request against the requests per minute of a caller.
+     *
+     * @param key the key of the caller
+     * @param perMinute the number of requests allowed in a minute
+     * @return false if the caller has used them up
+     */
+    protected boolean allowChat(final String key, final int perMinute) {
+        return ComponentUtil.getLoginRateLimiter().allow(LoginRateLimiter.Scope.CHAT, key, perMinute, 60);
     }
 
     /**
