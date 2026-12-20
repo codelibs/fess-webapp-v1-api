@@ -16,6 +16,8 @@
 package org.codelibs.fess.plugin.webapp.api.v1.handler;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 
 import org.codelibs.fess.entity.SearchRenderData;
@@ -26,6 +28,7 @@ import org.codelibs.fess.helper.SearchHelper;
 import org.codelibs.fess.mylasta.action.FessUserBean;
 import org.codelibs.fess.mylasta.direction.FessConfig;
 import org.codelibs.fess.plugin.webapp.v1_api.UnitWebappTestCase;
+import org.codelibs.fess.query.QueryFieldConfig;
 import org.codelibs.fess.util.ComponentUtil;
 import org.dbflute.optional.OptionalThing;
 import org.junit.jupiter.api.Test;
@@ -104,6 +107,21 @@ public class SearchHandlerTest extends UnitWebappTestCase {
         assertTrue(handler.searched);
     }
 
+    @Test
+    public void test_handle_omitsTheRawTagField_evenWhenItIsAnApiResponseField() throws Exception {
+        ComponentUtil.register(new QueryFieldConfig() {
+            @Override
+            public boolean isApiResponseField(final String field) {
+                return Set.of("title", "tag").contains(field);
+            }
+        }, "queryFieldConfig");
+        final CapturingSearchHandler handler =
+                search(data -> data.setDocumentItems(List.of(Map.of("title", "a", "tag", List.of("dGFnMQ:b3duZXI")))));
+        assertEquals(HttpServletResponse.SC_OK, handler.status);
+        assertTrue("an ordinary field is returned: " + handler.body, handler.body.contains("\"data\":[{\"title\":\"a\"}]"));
+        assertFalse("the tag field decodes to a tag name and owner: " + handler.body, handler.body.contains("dGFnMQ"));
+    }
+
     private CapturingSearchHandler search(final Consumer<SearchRenderData> result) throws Exception {
         return search("fess", result);
     }
@@ -157,6 +175,11 @@ public class SearchHandlerTest extends UnitWebappTestCase {
         @Override
         public int getApiParamMaxLengthOrDefault() {
             return MAX_LENGTH;
+        }
+
+        @Override
+        public String getIndexFieldTag() {
+            return "tag";
         }
 
         @Override

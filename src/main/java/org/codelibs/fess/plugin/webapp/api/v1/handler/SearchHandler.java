@@ -165,6 +165,8 @@ public class SearchHandler extends AbstractApiHandler {
             buf.append(escapeJson(relatedContents));
             buf.append(',');
             buf.append("\"data\":[");
+            // the values of the tag field decode to the name and the owner of every tag on the document
+            final String tagField = fessConfig.getIndexFieldTag();
             if (!documentItems.isEmpty()) {
                 boolean first1 = true;
                 for (final Map<String, Object> document : documentItems) {
@@ -178,7 +180,7 @@ public class SearchHandler extends AbstractApiHandler {
                     for (final Map.Entry<String, Object> entry : document.entrySet()) {
                         final String name = entry.getKey();
                         if (StringUtil.isNotBlank(name) && entry.getValue() != null
-                                && ComponentUtil.getQueryFieldConfig().isApiResponseField(name)) {
+                                && ComponentUtil.getQueryFieldConfig().isApiResponseField(name) && !tagField.equals(name)) {
                             if (!first2) {
                                 buf.append(',');
                             } else {

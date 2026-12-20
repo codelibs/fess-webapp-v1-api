@@ -15,6 +15,8 @@
  */
 package org.codelibs.fess.plugin.webapp.api.v1.handler;
 
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.util.List;
 import java.util.Map;
 
@@ -64,6 +66,11 @@ public class ScrollSearchHandlerTest extends UnitWebappTestCase {
             public int getApiParamMaxLengthOrDefault() {
                 return MAX_LENGTH;
             }
+
+            @Override
+            public String getIndexFieldTag() {
+                return "tag";
+            }
         });
     }
 
@@ -82,13 +89,27 @@ public class ScrollSearchHandlerTest extends UnitWebappTestCase {
         assertEquals(-1, handler.status);
     }
 
+    @Test
+    public void test_handle_omitsTheRawTagField() throws Exception {
+        final StringWriter out = new StringWriter();
+        scroll("fess", Map.of("title", "a", "tag", List.of("dGFnMQ:b3duZXI")), out);
+        assertEquals("{\"title\":\"a\"}\n", out.toString());
+    }
+
     private Capturing scroll(final String q) throws Exception {
+        return scroll(q, null, new StringWriter());
+    }
+
+    private Capturing scroll(final String q, final Map<String, Object> doc, final StringWriter out) throws Exception {
         final Capturing handler = new Capturing();
         ComponentUtil.register(new SearchHelper() {
             @Override
             public long scrollSearch(final SearchRequestParams params, final BooleanFunction<Map<String, Object>> cursorConsumer,
                     final OptionalThing<FessUserBean> userBean) {
                 handler.scrolled = true;
+                if (doc != null) {
+                    cursorConsumer.apply(doc);
+                }
                 return 0;
             }
         }, "searchHelper");
@@ -97,7 +118,12 @@ public class ScrollSearchHandlerTest extends UnitWebappTestCase {
         request.setParameter("q", q);
         final HttpServletResponse response =
                 (HttpServletResponse) java.lang.reflect.Proxy.newProxyInstance(ScrollSearchHandlerTest.class.getClassLoader(),
-                        new Class<?>[] { HttpServletResponse.class }, (proxy, method, args) -> null);
+                        new Class<?>[] { HttpServletResponse.class }, (proxy, method, args) -> {
+                            if ("getWriter".equals(method.getName())) {
+                                return new PrintWriter(out);
+                            }
+                            return null;
+                        });
         handler.handle(request, response, null);
         return handler;
     }
