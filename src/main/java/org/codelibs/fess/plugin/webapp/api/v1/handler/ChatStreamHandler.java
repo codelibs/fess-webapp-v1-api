@@ -32,6 +32,7 @@ import org.codelibs.fess.entity.ChatMessage.ChatSource;
 import org.codelibs.fess.llm.LlmException;
 import org.codelibs.fess.mylasta.direction.FessConfig;
 import org.codelibs.fess.util.ComponentUtil;
+import org.codelibs.fess.util.LogUtil;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 
@@ -249,10 +250,10 @@ public class ChatStreamHandler extends AbstractChatHandler {
 
         } catch (final LlmException e) {
             // LlmException from streamChatEnhanced already sent onError via callback — avoid double-send
-            logger.warn("LLM error during stream request. sessionId={}, errorCode={}, message={}", sessionId, e.getErrorCode(),
-                    e.getMessage(), e);
+            logger.warn("LLM error during stream request. sessionId={}, errorCode={}, message={}", LogUtil.sanitize(sessionId),
+                    e.getErrorCode(), e.getMessage(), e);
         } catch (final Exception e) {
-            logger.warn("[RAG] Failed to process stream request. sessionId={}, message={}", sessionId, e.getMessage(), e);
+            logger.warn("[RAG] Failed to process stream request. sessionId={}, message={}", LogUtil.sanitize(sessionId), e.getMessage(), e);
             if (!response.isCommitted()) {
                 try {
                     sendSseEvent(writer, "error", Map.of("message", "Internal server error", "errorCode", LlmException.ERROR_UNKNOWN));

@@ -18,12 +18,16 @@ package org.codelibs.fess.plugin.webapp.api.v1.handler;
 import java.io.IOException;
 
 import org.apache.commons.text.StringEscapeUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.codelibs.fess.api.v2.handlers.InvalidRequestParameterException;
+import org.codelibs.fess.api.v2.handlers.V2ParamValidator;
 import org.codelibs.fess.entity.SearchRequestParams.SearchRequestType;
 import org.codelibs.fess.helper.RoleQueryHelper;
 import org.codelibs.fess.helper.SearchHelper;
 import org.codelibs.fess.helper.SuggestHelper;
+import org.codelibs.fess.mylasta.direction.FessConfig;
 import org.codelibs.fess.plugin.webapp.api.v1.params.SuggestRequestParameter;
 import org.codelibs.fess.suggest.entity.SuggestItem;
 import org.codelibs.fess.suggest.request.suggest.SuggestRequestBuilder;
@@ -71,6 +75,13 @@ public class SuggestHandler extends AbstractApiHandler {
             return;
         }
 
+        try {
+            checkLimits(request);
+        } catch (final InvalidRequestParameterException e) {
+            writeJsonResponse(HttpServletResponse.SC_BAD_REQUEST, escapeJsonKeyValue(MESSAGE_FIELD, e.getMessage()));
+            return;
+        }
+
         final RoleQueryHelper roleQueryHelper = ComponentUtil.getRoleQueryHelper();
         final SearchHelper searchHelper = ComponentUtil.getSearchHelper();
 
@@ -85,7 +96,9 @@ public class SuggestHandler extends AbstractApiHandler {
             stream(parameter.getSuggestFields()).of(stream -> stream.forEach(builder::addField));
             roleQueryHelper.build(SearchRequestType.SUGGEST).stream().forEach(builder::addRole);
             builder.setSize(parameter.getNum());
-            stream(langs).of(stream -> stream.forEach(builder::addLang));
+            // the suggester analyzes every term in every language
+            stream(langs).of(
+                    stream -> stream.limit(ComponentUtil.getFessConfig().getApiSuggestMaxLanguagesOrDefault()).forEach(builder::addLang));
 
             addTagFilters(builder, parameter.getTags(), ComponentUtil.getVirtualHostHelper().getVirtualHostKey());
 
@@ -133,6 +146,26 @@ public class SuggestHandler extends AbstractApiHandler {
                 logger.debug("Failed to process a suggest request.", e);
             }
             writeJsonResponse(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, e);
+        }
+    }
+
+    /**
+     * Bounds the input of a request as the v2 API does.
+     *
+     * @param request the incoming request
+     * @throws InvalidRequestParameterException if a parameter is over its limit
+     */
+    protected void checkLimits(final HttpServletRequest request) {
+        final FessConfig fessConfig = ComponentUtil.getFessConfig();
+        final int maxLength = fessConfig.getApiParamMaxLengthOrDefault();
+        final int maxArraySize = fessConfig.getApiParamMaxArraySizeOrDefault();
+        final String q = V2ParamValidator.checkMaxLength(request.getParameter("q"), maxLength, "q");
+        final int maxTerms = fessConfig.getApiSuggestMaxTermsOrDefault();
+        if (q != null && StringUtils.split(q, " \u3000").length > maxTerms) {
+            throw new InvalidRequestParameterException("q exceeds the maximum number of values: " + maxTerms);
+        }
+        for (final String name : new String[] { "field", "lang", "label" }) {
+            V2ParamValidator.checkArray(request.getParameterValues(name), maxArraySize, maxLength, name);
         }
     }
 
