@@ -110,6 +110,9 @@ public class ChatHandler extends AbstractChatHandler {
                         createErrorResponse("Message is too long (max " + maxMessageLength + " characters)"));
                 return;
             }
+            if (refuseOverLimitExtraQueries(request, response)) {
+                return;
+            }
 
             final String userId = getUserId(request);
 

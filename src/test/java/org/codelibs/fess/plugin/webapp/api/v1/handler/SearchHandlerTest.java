@@ -44,6 +44,8 @@ public class SearchHandlerTest extends UnitWebappTestCase {
 
     private static final int MAX_LENGTH = 10;
 
+    private static final int MAX_ARRAY_SIZE = 2;
+
     @Override
     protected void setUp(final TestInfo testInfo) throws Exception {
         super.setUp(testInfo);
@@ -108,6 +110,86 @@ public class SearchHandlerTest extends UnitWebappTestCase {
     }
 
     @Test
+    public void test_handle_refusesAnExtraQueryOverTheLimit() throws Exception {
+        // the query builder drops an ex_q over query.max.length, which would widen the result
+        for (final String[] values : List.of(new String[] { "a".repeat(MAX_LENGTH + 1) },
+                new String[] { "a", "b".repeat(MAX_LENGTH + 1) })) {
+            final CapturingSearchHandler handler = searchWith(request -> request.setParameterValues("ex_q", values));
+            assertEquals(HttpServletResponse.SC_BAD_REQUEST, handler.status);
+            assertEquals("\"message\":\"ex_q exceeds the maximum length of " + MAX_LENGTH + "\"", handler.body);
+            assertFalse("the search must not run", handler.searched);
+        }
+    }
+
+    @Test
+    public void test_handle_servesAnExtraQueryAtTheLimit() throws Exception {
+        final String filter = "a".repeat(MAX_LENGTH);
+        final CapturingSearchHandler handler = searchWith(request -> request.setParameterValues("ex_q", new String[] { filter }));
+        assertEquals(HttpServletResponse.SC_OK, handler.status);
+        assertTrue(handler.searched);
+        assertEquals(List.of(filter), List.of(handler.params.getExtraQueries()));
+    }
+
+    @Test
+    public void test_handle_refusesMoreExtraQueriesThanTheLimit() throws Exception {
+        final CapturingSearchHandler handler = searchWith(request -> request.setParameterValues("ex_q", values(MAX_ARRAY_SIZE + 1)));
+        assertEquals(HttpServletResponse.SC_BAD_REQUEST, handler.status);
+        assertEquals("\"message\":\"ex_q exceeds the maximum number of values: " + MAX_ARRAY_SIZE + "\"", handler.body);
+        assertFalse("the search must not run", handler.searched);
+    }
+
+    @Test
+    public void test_handle_servesAsManyExtraQueriesAsTheLimit() throws Exception {
+        final CapturingSearchHandler handler = searchWith(request -> request.setParameterValues("ex_q", values(MAX_ARRAY_SIZE)));
+        assertEquals(HttpServletResponse.SC_OK, handler.status);
+        assertTrue(handler.searched);
+        assertEquals(MAX_ARRAY_SIZE, handler.params.getExtraQueries().length);
+    }
+
+    @Test
+    public void test_handle_refusesAConditionOverTheLimit() throws Exception {
+        // the query builder drops each of these, not shortens it, when it is over query.max.length; any other as.* is bounded too
+        for (final String name : List.of("as.q", "as.epq", "as.oq", "as.nq", "as.filetype", "as.sitesearch", "as.timestamp", "as.other")) {
+            final CapturingSearchHandler handler = searchWith(request -> request.setParameter(name, "a".repeat(MAX_LENGTH + 1)));
+            assertEquals(name, HttpServletResponse.SC_BAD_REQUEST, handler.status);
+            assertEquals("\"message\":\"" + name + " exceeds the maximum length of " + MAX_LENGTH + "\"", handler.body);
+            assertFalse("the search must not run: " + name, handler.searched);
+        }
+    }
+
+    @Test
+    public void test_handle_refusesAConditionValueOverTheLimit_amongSeveral() throws Exception {
+        final CapturingSearchHandler handler =
+                searchWith(request -> request.setParameterValues("as.q", new String[] { "a", "b".repeat(MAX_LENGTH + 1) }));
+        assertEquals(HttpServletResponse.SC_BAD_REQUEST, handler.status);
+        assertEquals("\"message\":\"as.q exceeds the maximum length of " + MAX_LENGTH + "\"", handler.body);
+        assertFalse("the search must not run", handler.searched);
+    }
+
+    @Test
+    public void test_handle_servesAConditionAtTheLimit() throws Exception {
+        final String condition = "a".repeat(MAX_LENGTH);
+        final CapturingSearchHandler handler = searchWith(request -> request.setParameter("as.q", condition));
+        assertEquals(HttpServletResponse.SC_OK, handler.status);
+        assertTrue(handler.searched);
+        assertEquals(List.of(condition), List.of(handler.params.getConditions().get("q")));
+    }
+
+    @Test
+    public void test_handle_leavesAnOrdinaryRequestUntouched() throws Exception {
+        final CapturingSearchHandler handler = searchWith(request -> {
+            request.setParameterValues("ex_q", new String[] { "ext:pdf", "label:a" });
+            request.setParameter("as.q", "word");
+            request.setParameter("as.filetype", "pdf");
+        });
+        assertEquals(HttpServletResponse.SC_OK, handler.status);
+        assertTrue(handler.searched);
+        assertEquals(List.of("ext:pdf", "label:a"), List.of(handler.params.getExtraQueries()));
+        assertEquals(List.of("word"), List.of(handler.params.getConditions().get("q")));
+        assertEquals(List.of("pdf"), List.of(handler.params.getConditions().get("filetype")));
+    }
+
+    @Test
     public void test_handle_omitsTheRawTagField_evenWhenItIsAnApiResponseField() throws Exception {
         ComponentUtil.register(new QueryFieldConfig() {
             @Override
@@ -127,18 +209,35 @@ public class SearchHandlerTest extends UnitWebappTestCase {
     }
 
     private CapturingSearchHandler search(final String q, final Consumer<SearchRenderData> result) throws Exception {
+        return search(request -> request.setParameter("q", q), result);
+    }
+
+    private CapturingSearchHandler searchWith(final Consumer<MockHttpRequest> parameters) throws Exception {
+        return search(request -> {
+            request.setParameter("q", "fess");
+            parameters.accept(request);
+        }, data -> {});
+    }
+
+    private static String[] values(final int count) {
+        return java.util.stream.IntStream.range(0, count).mapToObj(i -> "v" + i).toArray(String[]::new);
+    }
+
+    private CapturingSearchHandler search(final Consumer<MockHttpRequest> parameters, final Consumer<SearchRenderData> result)
+            throws Exception {
         final CapturingSearchHandler handler = new CapturingSearchHandler();
         ComponentUtil.register(new SearchHelper() {
             @Override
             public void search(final SearchRequestParams params, final SearchRenderData data, final OptionalThing<FessUserBean> userBean) {
                 handler.searched = true;
+                handler.params = params;
                 data.setDocumentItems(List.of());
                 result.accept(data);
             }
         }, "searchHelper");
         final MockHttpRequest request = new MockHttpRequest();
         request.setServletPath("/api/v1/documents");
-        request.setParameter("q", q);
+        parameters.accept(request);
         handler.handle(request, null, null);
         return handler;
     }
@@ -151,6 +250,7 @@ public class SearchHandlerTest extends UnitWebappTestCase {
         private int status = -1;
         private String body;
         private boolean searched;
+        private SearchRequestParams params;
 
         @Override
         protected void writeJsonResponse(final int status, final String body) {
@@ -175,6 +275,11 @@ public class SearchHandlerTest extends UnitWebappTestCase {
         @Override
         public int getApiParamMaxLengthOrDefault() {
             return MAX_LENGTH;
+        }
+
+        @Override
+        public int getApiParamMaxArraySizeOrDefault() {
+            return MAX_ARRAY_SIZE;
         }
 
         @Override

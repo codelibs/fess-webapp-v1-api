@@ -19,6 +19,7 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 import org.codelibs.core.misc.Pair;
 import org.codelibs.fess.entity.SearchRequestParams;
@@ -40,6 +41,8 @@ import jakarta.servlet.http.HttpServletResponse;
 public class ScrollSearchHandlerTest extends UnitWebappTestCase {
 
     private static final int MAX_LENGTH = 10;
+
+    private static final int MAX_ARRAY_SIZE = 2;
 
     @Override
     protected void setUp(final TestInfo testInfo) throws Exception {
@@ -68,6 +71,11 @@ public class ScrollSearchHandlerTest extends UnitWebappTestCase {
             }
 
             @Override
+            public int getApiParamMaxArraySizeOrDefault() {
+                return MAX_ARRAY_SIZE;
+            }
+
+            @Override
             public String getIndexFieldTag() {
                 return "tag";
             }
@@ -90,6 +98,45 @@ public class ScrollSearchHandlerTest extends UnitWebappTestCase {
     }
 
     @Test
+    public void test_handle_refusesAnExtraQueryOverTheLimit() throws Exception {
+        final Capturing handler = scroll(request -> request.setParameterValues("ex_q", new String[] { "a", "b".repeat(MAX_LENGTH + 1) }));
+        assertEquals(HttpServletResponse.SC_BAD_REQUEST, handler.status);
+        assertEquals("\"message\":\"ex_q exceeds the maximum length of " + MAX_LENGTH + "\"", handler.body);
+        assertFalse("the search must not run", handler.scrolled);
+    }
+
+    @Test
+    public void test_handle_refusesMoreExtraQueriesThanTheLimit() throws Exception {
+        final Capturing handler = scroll(request -> request.setParameterValues("ex_q", new String[] { "a", "b", "c" }));
+        assertEquals(HttpServletResponse.SC_BAD_REQUEST, handler.status);
+        assertEquals("\"message\":\"ex_q exceeds the maximum number of values: " + MAX_ARRAY_SIZE + "\"", handler.body);
+        assertFalse("the search must not run", handler.scrolled);
+    }
+
+    @Test
+    public void test_handle_scrollsExtraQueriesAtBothLimits() throws Exception {
+        final Capturing handler =
+                scroll(request -> request.setParameterValues("ex_q", new String[] { "a".repeat(MAX_LENGTH), "b".repeat(MAX_LENGTH) }));
+        assertTrue(handler.scrolled);
+        assertEquals(-1, handler.status);
+    }
+
+    @Test
+    public void test_handle_refusesAConditionOverTheLimit() throws Exception {
+        final Capturing handler = scroll(request -> request.setParameter("as.q", "a".repeat(MAX_LENGTH + 1)));
+        assertEquals(HttpServletResponse.SC_BAD_REQUEST, handler.status);
+        assertEquals("\"message\":\"as.q exceeds the maximum length of " + MAX_LENGTH + "\"", handler.body);
+        assertFalse("the search must not run", handler.scrolled);
+    }
+
+    @Test
+    public void test_handle_scrollsAConditionAtTheLimit() throws Exception {
+        final Capturing handler = scroll(request -> request.setParameter("as.q", "a".repeat(MAX_LENGTH)));
+        assertTrue(handler.scrolled);
+        assertEquals(-1, handler.status);
+    }
+
+    @Test
     public void test_handle_omitsTheRawTagField() throws Exception {
         final StringWriter out = new StringWriter();
         scroll("fess", Map.of("title", "a", "tag", List.of("dGFnMQ:b3duZXI")), out);
@@ -100,7 +147,19 @@ public class ScrollSearchHandlerTest extends UnitWebappTestCase {
         return scroll(q, null, new StringWriter());
     }
 
+    private Capturing scroll(final Consumer<MockHttpRequest> parameters) throws Exception {
+        return scroll(request -> {
+            request.setParameter("q", "fess");
+            parameters.accept(request);
+        }, null, new StringWriter());
+    }
+
     private Capturing scroll(final String q, final Map<String, Object> doc, final StringWriter out) throws Exception {
+        return scroll(request -> request.setParameter("q", q), doc, out);
+    }
+
+    private Capturing scroll(final Consumer<MockHttpRequest> parameters, final Map<String, Object> doc, final StringWriter out)
+            throws Exception {
         final Capturing handler = new Capturing();
         ComponentUtil.register(new SearchHelper() {
             @Override
@@ -115,7 +174,7 @@ public class ScrollSearchHandlerTest extends UnitWebappTestCase {
         }, "searchHelper");
         final MockHttpRequest request = new MockHttpRequest();
         request.setServletPath("/api/v1/documents/all");
-        request.setParameter("q", q);
+        parameters.accept(request);
         final HttpServletResponse response =
                 (HttpServletResponse) java.lang.reflect.Proxy.newProxyInstance(ScrollSearchHandlerTest.class.getClassLoader(),
                         new Class<?>[] { HttpServletResponse.class }, (proxy, method, args) -> {

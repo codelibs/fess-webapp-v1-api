@@ -36,6 +36,7 @@ import org.codelibs.fess.Constants;
 import org.codelibs.fess.api.v2.handlers.InvalidRequestParameterException;
 import org.codelibs.fess.api.v2.handlers.V2ParamValidator;
 import org.codelibs.fess.exception.InvalidAccessTokenException;
+import org.codelibs.fess.mylasta.direction.FessConfig;
 import org.codelibs.fess.util.ComponentUtil;
 import org.lastaflute.web.util.LaRequestUtil;
 import org.lastaflute.web.util.LaResponseUtil;
@@ -162,21 +163,46 @@ public abstract class AbstractApiHandler implements ApiHandler {
     }
 
     /**
-     * Refuses a search whose keyword is longer than {@code api.param.max.length}, the limit of the v2 API.
+     * Refuses a search whose parameters are over the limits of the v2 API: a keyword ({@code q}), an extra query
+     * ({@code ex_q}) or an advanced search condition ({@code as.*}) longer than {@code api.param.max.length}, or
+     * more than {@code api.param.max.array.size} extra queries. The query builder drops an extra query or a condition
+     * longer than {@code query.max.length}, which would return a wider result than the one asked for.
      * The response is written as {@code 400} with a message that names the parameter and the limit,
      * not the value.
      *
      * @param request the HTTP request
-     * @return true if the keyword is too long and the response has been written
+     * @return true if a parameter is over its limit and the response has been written
      */
-    protected boolean refuseLongQuery(final HttpServletRequest request) {
+    protected boolean refuseOverLimitParams(final HttpServletRequest request) {
         try {
-            V2ParamValidator.checkMaxLength(request.getParameter("q"), ComponentUtil.getFessConfig().getApiParamMaxLengthOrDefault(), "q");
+            final int maxLength = ComponentUtil.getFessConfig().getApiParamMaxLengthOrDefault();
+            V2ParamValidator.checkMaxLength(request.getParameter("q"), maxLength, "q");
+            checkExtraQueries(request);
+            for (final Map.Entry<String, String[]> entry : request.getParameterMap().entrySet()) {
+                if (entry.getKey().startsWith("as.")) {
+                    for (final String value : entry.getValue()) {
+                        V2ParamValidator.checkMaxLength(value, maxLength, entry.getKey());
+                    }
+                }
+            }
             return false;
         } catch (final InvalidRequestParameterException e) {
             writeJsonResponse(HttpServletResponse.SC_BAD_REQUEST, escapeJsonKeyValue(MESSAGE_FIELD, e.getMessage()));
             return true;
         }
+    }
+
+    /**
+     * Checks the extra queries ({@code ex_q}) of a request against {@code api.param.max.array.size} and
+     * {@code api.param.max.length}, as the v2 API does.
+     *
+     * @param request the HTTP request
+     * @throws InvalidRequestParameterException if there are too many extra queries or one of them is too long
+     */
+    protected static void checkExtraQueries(final HttpServletRequest request) {
+        final FessConfig fessConfig = ComponentUtil.getFessConfig();
+        V2ParamValidator.checkArray(request.getParameterValues("ex_q"), fessConfig.getApiParamMaxArraySizeOrDefault(),
+                fessConfig.getApiParamMaxLengthOrDefault(), "ex_q");
     }
 
     /**

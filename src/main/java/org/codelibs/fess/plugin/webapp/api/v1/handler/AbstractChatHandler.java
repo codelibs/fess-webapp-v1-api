@@ -25,6 +25,7 @@ import java.util.Set;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.codelibs.fess.api.v2.handlers.InvalidRequestParameterException;
 import org.codelibs.fess.entity.ChatMessage.ChatSource;
 import org.codelibs.fess.entity.FacetQueryView;
 import org.codelibs.fess.entity.SearchRequestParams;
@@ -129,6 +130,27 @@ public abstract class AbstractChatHandler extends AbstractApiHandler {
         } catch (final NumberFormatException e) {
             logger.warn("Invalid rag.chat.message.max.length config, using default {}", MAX_MESSAGE_LENGTH_DEFAULT);
             return MAX_MESSAGE_LENGTH_DEFAULT;
+        }
+    }
+
+    /**
+     * Refuses a chat request with more extra queries ({@code ex_q}) than {@code api.param.max.array.size} or one
+     * longer than {@code api.param.max.length}, as {@code /api/v2/chat} does. Only configured facet queries are
+     * accepted, so such a value would otherwise be dropped without a word.
+     * The response is written as {@code 400}.
+     *
+     * @param request the HTTP request
+     * @param response the HTTP response
+     * @return true if the extra queries are over a limit and the response has been written
+     * @throws IOException if the response cannot be written
+     */
+    protected boolean refuseOverLimitExtraQueries(final HttpServletRequest request, final HttpServletResponse response) throws IOException {
+        try {
+            checkExtraQueries(request);
+            return false;
+        } catch (final InvalidRequestParameterException e) {
+            writeJsonResponse(response, HttpServletResponse.SC_BAD_REQUEST, createErrorResponse(e.getMessage()));
+            return true;
         }
     }
 

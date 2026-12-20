@@ -76,7 +76,7 @@ public class ScrollSearchHandler extends AbstractApiHandler {
             return;
         }
 
-        if (refuseLongQuery(request)) {
+        if (refuseOverLimitParams(request)) {
             return;
         }
 
