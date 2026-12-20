@@ -33,6 +33,8 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.codelibs.core.lang.StringUtil;
 import org.codelibs.fess.Constants;
+import org.codelibs.fess.api.v2.handlers.InvalidRequestParameterException;
+import org.codelibs.fess.api.v2.handlers.V2ParamValidator;
 import org.codelibs.fess.exception.InvalidAccessTokenException;
 import org.codelibs.fess.util.ComponentUtil;
 import org.lastaflute.web.util.LaRequestUtil;
@@ -157,6 +159,24 @@ public abstract class AbstractApiHandler implements ApiHandler {
         }
         writeJsonResponse(HttpServletResponse.SC_METHOD_NOT_ALLOWED, escapeJsonKeyValue(MESSAGE_FIELD, method + " is not allowed."));
         return false;
+    }
+
+    /**
+     * Refuses a search whose keyword is longer than {@code api.param.max.length}, the limit of the v2 API.
+     * The response is written as {@code 400} with a message that names the parameter and the limit,
+     * not the value.
+     *
+     * @param request the HTTP request
+     * @return true if the keyword is too long and the response has been written
+     */
+    protected boolean refuseLongQuery(final HttpServletRequest request) {
+        try {
+            V2ParamValidator.checkMaxLength(request.getParameter("q"), ComponentUtil.getFessConfig().getApiParamMaxLengthOrDefault(), "q");
+            return false;
+        } catch (final InvalidRequestParameterException e) {
+            writeJsonResponse(HttpServletResponse.SC_BAD_REQUEST, escapeJsonKeyValue(MESSAGE_FIELD, e.getMessage()));
+            return true;
+        }
     }
 
     /**

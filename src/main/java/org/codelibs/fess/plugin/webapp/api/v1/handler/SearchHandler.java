@@ -73,7 +73,7 @@ public class SearchHandler extends AbstractApiHandler {
     @Override
     public void handle(final HttpServletRequest request, final HttpServletResponse response, final FilterChain chain)
             throws IOException, ServletException {
-        if (!acceptHttpMethod(request, GET)) {
+        if (!acceptHttpMethod(request, GET) || refuseLongQuery(request)) {
             return;
         }
 

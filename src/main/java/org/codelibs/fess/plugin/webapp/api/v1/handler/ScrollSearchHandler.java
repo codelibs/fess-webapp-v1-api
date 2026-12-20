@@ -76,6 +76,10 @@ public class ScrollSearchHandler extends AbstractApiHandler {
             return;
         }
 
+        if (refuseLongQuery(request)) {
+            return;
+        }
+
         final StringBuilder buf = new StringBuilder(1000);
         request.setAttribute(Constants.SEARCH_LOG_ACCESS_TYPE, Constants.SEARCH_LOG_ACCESS_TYPE_JSON);
         final JsonRequestParams params = new JsonRequestParams(request, fessConfig);

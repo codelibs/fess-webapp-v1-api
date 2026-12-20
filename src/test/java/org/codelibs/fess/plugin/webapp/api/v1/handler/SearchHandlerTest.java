@@ -39,6 +39,8 @@ import jakarta.servlet.http.HttpServletResponse;
  */
 public class SearchHandlerTest extends UnitWebappTestCase {
 
+    private static final int MAX_LENGTH = 10;
+
     @Override
     protected void setUp(final TestInfo testInfo) throws Exception {
         super.setUp(testInfo);
@@ -87,18 +89,38 @@ public class SearchHandlerTest extends UnitWebappTestCase {
                 handler.body.contains("\"partial\":false,\"timed_out\":false,\"shard_failed\":false"));
     }
 
+    @Test
+    public void test_handle_refusesAKeywordOverTheLimit() throws Exception {
+        final CapturingSearchHandler handler = search("a".repeat(MAX_LENGTH + 1), data -> {});
+        assertEquals(HttpServletResponse.SC_BAD_REQUEST, handler.status);
+        assertEquals("\"message\":\"q exceeds the maximum length of " + MAX_LENGTH + "\"", handler.body);
+        assertFalse("the search must not run", handler.searched);
+    }
+
+    @Test
+    public void test_handle_servesAKeywordAtTheLimit() throws Exception {
+        final CapturingSearchHandler handler = search("a".repeat(MAX_LENGTH), data -> {});
+        assertEquals(HttpServletResponse.SC_OK, handler.status);
+        assertTrue(handler.searched);
+    }
+
     private CapturingSearchHandler search(final Consumer<SearchRenderData> result) throws Exception {
+        return search("fess", result);
+    }
+
+    private CapturingSearchHandler search(final String q, final Consumer<SearchRenderData> result) throws Exception {
+        final CapturingSearchHandler handler = new CapturingSearchHandler();
         ComponentUtil.register(new SearchHelper() {
             @Override
             public void search(final SearchRequestParams params, final SearchRenderData data, final OptionalThing<FessUserBean> userBean) {
+                handler.searched = true;
                 data.setDocumentItems(List.of());
                 result.accept(data);
             }
         }, "searchHelper");
         final MockHttpRequest request = new MockHttpRequest();
         request.setServletPath("/api/v1/documents");
-        request.setParameter("q", "fess");
-        final CapturingSearchHandler handler = new CapturingSearchHandler();
+        request.setParameter("q", q);
         handler.handle(request, null, null);
         return handler;
     }
@@ -110,6 +132,7 @@ public class SearchHandlerTest extends UnitWebappTestCase {
     private static class CapturingSearchHandler extends SearchHandler {
         private int status = -1;
         private String body;
+        private boolean searched;
 
         @Override
         protected void writeJsonResponse(final int status, final String body) {
@@ -130,6 +153,11 @@ public class SearchHandlerTest extends UnitWebappTestCase {
      */
     private static class StubFessConfig extends FessConfig.SimpleImpl {
         private static final long serialVersionUID = 1L;
+
+        @Override
+        public int getApiParamMaxLengthOrDefault() {
+            return MAX_LENGTH;
+        }
 
         @Override
         public Integer getPagingSearchPageStartAsInteger() {
