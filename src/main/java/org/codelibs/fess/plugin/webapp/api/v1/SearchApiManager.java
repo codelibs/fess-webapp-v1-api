@@ -206,11 +206,11 @@ public class SearchApiManager extends BaseApiManager {
      * @return the error type, or null if the request has no token or a usable one
      */
     protected String getAccessTokenError(final HttpServletRequest request) {
-        if (StringUtil.isBlank(ComponentUtil.getAccessTokenHelper().getAccessTokenFromRequest(request))) {
-            return null;
-        }
         try {
-            ComponentUtil.getComponent(AccessTokenService.class).getTokenPermissions(request);
+            // a malformed Authorization header is refused while the token is read
+            if (StringUtil.isNotBlank(ComponentUtil.getAccessTokenHelper().getAccessTokenFromRequest(request))) {
+                ComponentUtil.getComponent(AccessTokenService.class).getTokenPermissions(request);
+            }
             return null;
         } catch (final InvalidAccessTokenException e) {
             if (logger.isDebugEnabled()) {

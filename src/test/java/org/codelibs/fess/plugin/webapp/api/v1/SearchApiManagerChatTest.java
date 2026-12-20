@@ -19,8 +19,10 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.codelibs.fess.helper.AccessTokenHelper;
 import org.codelibs.fess.plugin.webapp.api.v1.handler.ChatHandler;
 import org.codelibs.fess.plugin.webapp.v1_api.UnitWebappTestCase;
+import org.codelibs.fess.util.ComponentUtil;
 import org.junit.jupiter.api.Test;
 
 import jakarta.servlet.FilterChain;
@@ -125,5 +127,15 @@ public class SearchApiManagerChatTest extends UnitWebappTestCase {
         chat.serve();
         assertEquals("[handled 0]", chat.events.toString());
         assertEquals(0, chat.running);
+    }
+
+    @Test
+    public void test_malformedAuthorizationHeaderIsAnUnusableToken() {
+        ComponentUtil.register(new AccessTokenHelper(), "accessTokenHelper");
+        final HttpServletRequest request =
+                (HttpServletRequest) java.lang.reflect.Proxy.newProxyInstance(SearchApiManagerChatTest.class.getClassLoader(),
+                        new Class<?>[] { HttpServletRequest.class },
+                        (proxy, method, args) -> "getHeader".equals(method.getName()) ? "Bearer" : null);
+        assertEquals("invalid_request", new SearchApiManager().getAccessTokenError(request));
     }
 }
