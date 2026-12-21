@@ -105,6 +105,9 @@ public class ChatStreamHandler extends AbstractChatHandler {
                     createErrorResponse("Message is too long (max " + maxMessageLength + " characters)"));
             return;
         }
+        if (refuseOverLimitExtraQueries(request, response)) {
+            return;
+        }
 
         // Set SSE headers (shared with v2 ChatStreamHandler via SseResponseHelper) PLUS the operator-
         // configured api.json.response.headers (CORS, security headers) — SseResponseHelper only
