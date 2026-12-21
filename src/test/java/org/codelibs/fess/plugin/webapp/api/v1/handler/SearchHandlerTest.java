@@ -16,6 +16,8 @@
 package org.codelibs.fess.plugin.webapp.api.v1.handler;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 
 import org.codelibs.fess.entity.SearchRenderData;
@@ -26,6 +28,7 @@ import org.codelibs.fess.helper.SearchHelper;
 import org.codelibs.fess.mylasta.action.FessUserBean;
 import org.codelibs.fess.mylasta.direction.FessConfig;
 import org.codelibs.fess.plugin.webapp.v1_api.UnitWebappTestCase;
+import org.codelibs.fess.query.QueryFieldConfig;
 import org.codelibs.fess.util.ComponentUtil;
 import org.dbflute.optional.OptionalThing;
 import org.junit.jupiter.api.Test;
@@ -38,6 +41,8 @@ import jakarta.servlet.http.HttpServletResponse;
  * search helper that fills the render data directly.
  */
 public class SearchHandlerTest extends UnitWebappTestCase {
+
+    private static final int MAX_LENGTH = 10;
 
     @Override
     protected void setUp(final TestInfo testInfo) throws Exception {
@@ -87,18 +92,53 @@ public class SearchHandlerTest extends UnitWebappTestCase {
                 handler.body.contains("\"partial\":false,\"timed_out\":false,\"shard_failed\":false"));
     }
 
+    @Test
+    public void test_handle_refusesAKeywordOverTheLimit() throws Exception {
+        final CapturingSearchHandler handler = search("a".repeat(MAX_LENGTH + 1), data -> {});
+        assertEquals(HttpServletResponse.SC_BAD_REQUEST, handler.status);
+        assertEquals("\"message\":\"q exceeds the maximum length of " + MAX_LENGTH + "\"", handler.body);
+        assertFalse("the search must not run", handler.searched);
+    }
+
+    @Test
+    public void test_handle_servesAKeywordAtTheLimit() throws Exception {
+        final CapturingSearchHandler handler = search("a".repeat(MAX_LENGTH), data -> {});
+        assertEquals(HttpServletResponse.SC_OK, handler.status);
+        assertTrue(handler.searched);
+    }
+
+    @Test
+    public void test_handle_omitsTheRawTagField_evenWhenItIsAnApiResponseField() throws Exception {
+        ComponentUtil.register(new QueryFieldConfig() {
+            @Override
+            public boolean isApiResponseField(final String field) {
+                return Set.of("title", "tag").contains(field);
+            }
+        }, "queryFieldConfig");
+        final CapturingSearchHandler handler =
+                search(data -> data.setDocumentItems(List.of(Map.of("title", "a", "tag", List.of("dGFnMQ:b3duZXI")))));
+        assertEquals(HttpServletResponse.SC_OK, handler.status);
+        assertTrue("an ordinary field is returned: " + handler.body, handler.body.contains("\"data\":[{\"title\":\"a\"}]"));
+        assertFalse("the tag field decodes to a tag name and owner: " + handler.body, handler.body.contains("dGFnMQ"));
+    }
+
     private CapturingSearchHandler search(final Consumer<SearchRenderData> result) throws Exception {
+        return search("fess", result);
+    }
+
+    private CapturingSearchHandler search(final String q, final Consumer<SearchRenderData> result) throws Exception {
+        final CapturingSearchHandler handler = new CapturingSearchHandler();
         ComponentUtil.register(new SearchHelper() {
             @Override
             public void search(final SearchRequestParams params, final SearchRenderData data, final OptionalThing<FessUserBean> userBean) {
+                handler.searched = true;
                 data.setDocumentItems(List.of());
                 result.accept(data);
             }
         }, "searchHelper");
         final MockHttpRequest request = new MockHttpRequest();
         request.setServletPath("/api/v1/documents");
-        request.setParameter("q", "fess");
-        final CapturingSearchHandler handler = new CapturingSearchHandler();
+        request.setParameter("q", q);
         handler.handle(request, null, null);
         return handler;
     }
@@ -110,6 +150,7 @@ public class SearchHandlerTest extends UnitWebappTestCase {
     private static class CapturingSearchHandler extends SearchHandler {
         private int status = -1;
         private String body;
+        private boolean searched;
 
         @Override
         protected void writeJsonResponse(final int status, final String body) {
@@ -130,6 +171,16 @@ public class SearchHandlerTest extends UnitWebappTestCase {
      */
     private static class StubFessConfig extends FessConfig.SimpleImpl {
         private static final long serialVersionUID = 1L;
+
+        @Override
+        public int getApiParamMaxLengthOrDefault() {
+            return MAX_LENGTH;
+        }
+
+        @Override
+        public String getIndexFieldTag() {
+            return "tag";
+        }
 
         @Override
         public Integer getPagingSearchPageStartAsInteger() {

@@ -146,14 +146,16 @@ public abstract class AbstractChatHandler extends AbstractApiHandler {
             // Validate against configured label types (union of request locale and ROOT for robustness)
             final Locale requestLocale = request.getLocale() != null ? request.getLocale() : Locale.ROOT;
             final Set<String> allowedLabels = new java.util.HashSet<>();
+            // JSON, not SEARCH: the roles are resolved once per request and the chat retrieval reuses them, so
+            // they must include the permissions of an access token.
             ComponentUtil.getLabelTypeHelper()
-                    .getLabelTypeItemList(SearchRequestParams.SearchRequestType.SEARCH, requestLocale)
+                    .getLabelTypeItemList(SearchRequestParams.SearchRequestType.JSON, requestLocale)
                     .stream()
                     .map(m -> m.get("value"))
                     .forEach(allowedLabels::add);
             if (!Locale.ROOT.equals(requestLocale)) {
                 ComponentUtil.getLabelTypeHelper()
-                        .getLabelTypeItemList(SearchRequestParams.SearchRequestType.SEARCH, Locale.ROOT)
+                        .getLabelTypeItemList(SearchRequestParams.SearchRequestType.JSON, Locale.ROOT)
                         .stream()
                         .map(m -> m.get("value"))
                         .forEach(allowedLabels::add);

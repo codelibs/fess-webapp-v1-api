@@ -76,9 +76,15 @@ public class ScrollSearchHandler extends AbstractApiHandler {
             return;
         }
 
+        if (refuseLongQuery(request)) {
+            return;
+        }
+
         final StringBuilder buf = new StringBuilder(1000);
         request.setAttribute(Constants.SEARCH_LOG_ACCESS_TYPE, Constants.SEARCH_LOG_ACCESS_TYPE_JSON);
         final JsonRequestParams params = new JsonRequestParams(request, fessConfig);
+        // the values of the tag field decode to the name and the owner of every tag on the document
+        final String tagField = fessConfig.getIndexFieldTag();
         try {
             response.setContentType("application/x-ndjson; charset=UTF-8");
             applyJsonResponseHeaders(response);
@@ -88,7 +94,7 @@ public class ScrollSearchHandler extends AbstractApiHandler {
                 boolean first2 = true;
                 for (final Map.Entry<String, Object> entry : doc.entrySet()) {
                     final String name = entry.getKey();
-                    if (StringUtil.isNotBlank(name) && entry.getValue() != null) {
+                    if (StringUtil.isNotBlank(name) && entry.getValue() != null && !tagField.equals(name)) {
                         if (!first2) {
                             buf.append(',');
                         } else {

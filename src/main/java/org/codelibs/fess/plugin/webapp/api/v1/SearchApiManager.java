@@ -22,6 +22,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.codelibs.core.lang.StringUtil;
 import org.codelibs.fess.api.BaseApiManager;
+import org.codelibs.fess.api.v2.handlers.LoginRateLimiter;
 import org.codelibs.fess.mylasta.direction.FessConfig;
 import org.codelibs.fess.plugin.webapp.api.v1.handler.AbstractApiHandler;
 import org.codelibs.fess.plugin.webapp.api.v1.handler.ApiHandler;
@@ -54,6 +55,8 @@ public class SearchApiManager extends BaseApiManager {
     private static final Logger logger = LogManager.getLogger(SearchApiManager.class);
 
     private static final String CHAT_PATH_PREFIX = "/api/v1/chat";
+
+    private static final int SC_TOO_MANY_REQUESTS = 429;
 
     /**
      * Default MIME type used by the dispatcher's 404 fallback and propagated to handlers via
@@ -118,7 +121,11 @@ public class SearchApiManager extends BaseApiManager {
                             mimeType);
                     return;
                 }
-                handler.handle(request, response, chain);
+                if (handler instanceof ChatHandler || handler instanceof ChatStreamHandler) {
+                    serveChat(handler, request, response, chain);
+                } else {
+                    handler.handle(request, response, chain);
+                }
                 return;
             }
         }
@@ -153,6 +160,143 @@ public class SearchApiManager extends BaseApiManager {
         }
         final boolean acceptsToken = !chat && !(handler instanceof FavoriteHandler) && !(handler instanceof FavoritesHandler);
         return acceptsToken && hasValidAccessToken(request) ? 0 : HttpServletResponse.SC_UNAUTHORIZED;
+    }
+
+    /**
+     * Serves a chat request. As in the v2 API, an access token that is not registered or has expired is refused
+     * before the model is called, one caller may send only {@code api.chat.rate.limit.per.user.per.minute}
+     * requests in a minute, and has only {@code api.chat.max.concurrent.requests.per.user} requests running at
+     * the same time. Both are counted together with those of {@code /api/v2/chat}.
+     *
+     * @param handler the chat handler the request matched
+     * @param request the incoming request
+     * @param response the response
+     * @param chain the filter chain
+     * @throws IOException if the response cannot be written
+     * @throws ServletException if the handler fails
+     */
+    protected void serveChat(final ApiHandler handler, final HttpServletRequest request, final HttpServletResponse response,
+            final FilterChain chain) throws IOException, ServletException {
+        final String tokenError = getAccessTokenError(request);
+        if (tokenError != null) {
+            response.setHeader("WWW-Authenticate", "Bearer error=\"" + tokenError + "\"");
+            writeRefusal(HttpServletResponse.SC_UNAUTHORIZED, "The access token is not available.");
+            return;
+        }
+        final int perMinute = getChatRateLimitPerMinute();
+        final int max = getMaxConcurrentChats();
+        final String key = perMinute > 0 || max > 0 ? getChatRateLimitKey(request) : null;
+        final boolean keyed = StringUtil.isNotBlank(key);
+        if (keyed && perMinute > 0 && !allowChat(key, perMinute)) {
+            response.setHeader("Retry-After", "60");
+            writeRefusal(SC_TOO_MANY_REQUESTS, "Too many chat requests.");
+            return;
+        }
+        final boolean counted = keyed && max > 0;
+        if (counted && !enterChat(key, max)) {
+            response.setHeader("Retry-After", "5");
+            writeRefusal(SC_TOO_MANY_REQUESTS, "Too many concurrent chat requests.");
+            return;
+        }
+        try {
+            handler.handle(request, response, chain);
+        } finally {
+            if (counted) {
+                leaveChat(key);
+            }
+        }
+    }
+
+    /**
+     * Returns why the access token of the request cannot be used.
+     *
+     * @param request the incoming request
+     * @return the error type, or null if the request has no token or a usable one
+     */
+    protected String getAccessTokenError(final HttpServletRequest request) {
+        try {
+            // a malformed Authorization header is refused while the token is read
+            if (StringUtil.isNotBlank(ComponentUtil.getAccessTokenHelper().getAccessTokenFromRequest(request))) {
+                ComponentUtil.getComponent(AccessTokenService.class).getTokenPermissions(request);
+            }
+            return null;
+        } catch (final InvalidAccessTokenException e) {
+            if (logger.isDebugEnabled()) {
+                logger.debug("The access token was refused.", e);
+            }
+            return e.getType();
+        }
+    }
+
+    /**
+     * Returns the number of chat requests one caller may send in a minute.
+     *
+     * @return the limit, or 0 or less for none
+     */
+    protected int getChatRateLimitPerMinute() {
+        return ComponentUtil.getFessConfig().getChatRateLimitPerMinute();
+    }
+
+    /**
+     * Returns the number of chat requests one caller may have running.
+     *
+     * @return the limit, or 0 or less for none
+     */
+    protected int getMaxConcurrentChats() {
+        return ComponentUtil.getFessConfig().getChatMaxConcurrentRequestsPerUser();
+    }
+
+    /**
+     * Returns the key the chat requests of a caller are counted by.
+     *
+     * @param request the incoming request
+     * @return the signed-in user, or the client address
+     */
+    protected String getChatRateLimitKey(final HttpServletRequest request) {
+        return ComponentUtil.getChatApiHelper()
+                .resolveChatRateLimitKey(ComponentUtil.getSystemHelper().getUsername(),
+                        () -> ComponentUtil.getRateLimitHelper().getClientIp(request));
+    }
+
+    /**
+     * Counts a chat request against the requests per minute of a caller.
+     *
+     * @param key the key of the caller
+     * @param perMinute the number of requests allowed in a minute
+     * @return false if the caller has used them up
+     */
+    protected boolean allowChat(final String key, final int perMinute) {
+        return ComponentUtil.getLoginRateLimiter().allow(LoginRateLimiter.Scope.CHAT, key, perMinute, 60);
+    }
+
+    /**
+     * Takes one of the chat slots of a caller.
+     *
+     * @param key the key of the caller
+     * @param max the number of slots
+     * @return false if all of them are taken
+     */
+    protected boolean enterChat(final String key, final int max) {
+        return ComponentUtil.getLoginRateLimiter().tryEnter(LoginRateLimiter.Scope.CHAT, key, max);
+    }
+
+    /**
+     * Gives back a slot taken by {@link #enterChat}.
+     *
+     * @param key the key of the caller
+     */
+    protected void leaveChat(final String key) {
+        ComponentUtil.getLoginRateLimiter().leave(LoginRateLimiter.Scope.CHAT, key);
+    }
+
+    /**
+     * Writes the response of a refused request.
+     *
+     * @param status the HTTP status
+     * @param message the message
+     */
+    protected void writeRefusal(final int status, final String message) {
+        AbstractApiHandler.writeJsonResponse(status, AbstractApiHandler.escapeJsonKeyValue("message", message), mimeType);
     }
 
     /**
