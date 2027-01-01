@@ -1168,6 +1168,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ChatError'
+        '503':
+          description: |-
+            The search engine could not complete the search for the answer: it
+            refused it, or the search found no documents and was incomplete.
+            The response has a `Retry-After` header. Body is
+            `{"status":"error","message":"Search engine is temporarily unable to process the request"}`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatError'
 
   /chat/stream:
     get:

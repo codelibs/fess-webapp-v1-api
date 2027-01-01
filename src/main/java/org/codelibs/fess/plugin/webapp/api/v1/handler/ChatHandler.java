@@ -22,7 +22,9 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.codelibs.core.lang.StringUtil;
 import org.codelibs.fess.Constants;
+import org.codelibs.fess.api.v2.V2EnvelopeWriter;
 import org.codelibs.fess.chat.ChatClient.ChatResult;
+import org.codelibs.fess.exception.SearchEngineUnavailableException;
 import org.codelibs.fess.mylasta.direction.FessConfig;
 import org.codelibs.fess.util.ComponentUtil;
 
@@ -137,6 +139,12 @@ public class ChatHandler extends AbstractChatHandler {
             writeJsonResponse(response, HttpServletResponse.SC_OK,
                     createSuccessResponse(result.getSessionId(), result.getMessage().getContent(), result.getMessage().getSources()));
 
+        } catch (final SearchEngineUnavailableException e) {
+            // The same search can succeed a moment later, so this is not an internal error.
+            logger.warn("[RAG] Search unavailable for chat request. message={}", e.getMessage());
+            response.setHeader("Retry-After", V2EnvelopeWriter.RETRY_AFTER_SECONDS);
+            writeJsonResponse(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE,
+                    createErrorResponse("Search engine is temporarily unable to process the request"));
         } catch (final Exception e) {
             logger.warn("[RAG] Failed to process chat request. message={}", e.getMessage(), e);
             writeJsonResponse(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, createErrorResponse("Internal server error"));
